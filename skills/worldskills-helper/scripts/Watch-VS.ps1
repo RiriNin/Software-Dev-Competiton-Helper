@@ -78,23 +78,40 @@ function Get-Lines($td) {
 $script:form = $null
 $script:batch = New-Object System.Collections.ArrayList
 $tmp = Join-Path $env:TEMP 'wsh-designer'; New-Item -ItemType Directory -Force $tmp | Out-Null
+$script:pmcReady = $false
+function Send-Pmc([string]$text) {
+    for ($k = 0; $k -lt 60; $k++) { try { $dte.ExecuteCommand('View.PackageManagerConsole', $text); return $true } catch { Start-Sleep 1 } }   # VS busy -> retry
+    $false
+}
+function Ensure-Pmc {
+    # On a freshly started VS the Package Manager Console needs time to load NuGet; commands sent before it
+    # is ready are silently dropped. Ping it until it answers, then send the real commands.
+    if ($script:pmcReady) { return }
+    $probe = Join-Path $tmp 'ready.txt'
+    for ($round = 0; $round -lt 12 -and -not $script:pmcReady; $round++) {
+        Remove-Item $probe -ErrorAction SilentlyContinue
+        if (-not (Send-Pmc "Set-Content -Path '$probe' -Value ok")) { continue }
+        for ($k = 0; $k -lt 10 -and -not (Test-Path $probe); $k++) { Start-Sleep 1 }
+        $script:pmcReady = Test-Path $probe
+    }
+    if (-not $script:pmcReady) { throw 'the Package Manager Console in Visual Studio did not start (Tools > NuGet Package Manager must be installed)' }
+}
 function Flush-Designer {
     if ($script:batch.Count -eq 0) { return }
-    if (-not $script:form) { $script:batch.Clear(); throw 'designer actions need a form first (designer:<Form.cs> or newform:<Name>)' }
-    $T = [char]9
-    $lines = @("form$T$($script:form)", 'props') + $script:batch + @('save')
-    $cmd = Join-Path $tmp 'cmd.txt'; $out = Join-Path $tmp 'out.txt'
-    [IO.File]::WriteAllLines($cmd, [string[]]$lines); Remove-Item $out -ErrorAction SilentlyContinue
-    $runner = Join-Path $PSScriptRoot 'vs-designer-runner.ps1'
-    $pmc = "`$wshCmd='$cmd'; `$wshOut='$out'; Invoke-Expression ([IO.File]::ReadAllText('$runner'))"
-    $sent = $false
-    for ($k = 0; $k -lt 30 -and -not $sent; $k++) { try { $dte.ExecuteCommand('View.PackageManagerConsole', $pmc); $sent = $true } catch { Start-Sleep 1 } }   # VS busy -> retry
-    if (-not $sent) { throw 'Visual Studio did not accept the command (busy?) - Tools > NuGet Package Manager must be installed' }
-    $limit = 30 + $script:batch.Count * ([Math]::Max($Pace, 200) / 1000 + 2)
-    for ($k = 0; $k -lt $limit -and -not (Test-Path $out); $k++) { Start-Sleep 1 }
-    $script:batch.Clear()
-    if (-not (Test-Path $out)) { throw 'no answer from inside Visual Studio (open View > Other Windows > Package Manager Console to see why)' }
-    Get-Content $out | Where-Object { $_ -ne 'DONE' } | ForEach-Object { "  $_" }
+    try {
+        if (-not $script:form) { throw 'designer actions need a form first (designer:<Form.cs> or newform:<Name>)' }
+        Ensure-Pmc
+        $T = [char]9
+        $lines = @("form$T$($script:form)", 'props') + $script:batch + @('save')
+        $cmd = Join-Path $tmp 'cmd.txt'; $out = Join-Path $tmp 'out.txt'
+        [IO.File]::WriteAllLines($cmd, [string[]]$lines); Remove-Item $out -ErrorAction SilentlyContinue
+        $runner = Join-Path $PSScriptRoot 'vs-designer-runner.ps1'
+        if (-not (Send-Pmc "`$wshCmd='$cmd'; `$wshOut='$out'; Invoke-Expression ([IO.File]::ReadAllText('$runner'))")) { throw 'Visual Studio did not accept the command (busy for 60s)' }
+        $limit = 30 + $script:batch.Count * ([Math]::Max($Pace, 200) / 1000 + 2)
+        for ($k = 0; $k -lt $limit -and -not (Test-Path $out); $k++) { Start-Sleep 1 }
+        if (-not (Test-Path $out)) { throw 'no answer from inside Visual Studio (open View > Other Windows > Package Manager Console to see why)' }
+        Get-Content $out | Where-Object { $_ -ne 'DONE' } | ForEach-Object { "  $_" }
+    } finally { $script:batch.Clear() }   # never retry a failed batch in the next step
 }
 function Add-Designer([string[]]$parts) {
     $T = [char]9

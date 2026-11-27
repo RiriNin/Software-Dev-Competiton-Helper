@@ -56,6 +56,7 @@ if ($bins) {
 # --- CSV
 $hiddenRx = '[' + [char]0x200B + '-' + [char]0x200F + [char]0xFEFF + [char]0x00A0 + ']'
 $csvs = $files | Where-Object { $_.Extension -eq '.csv' }
+function Vis($s) { [regex]::Replace($s, $hiddenRx, { param($m) '<U+{0:X4}>' -f [int][char]$m.Value }) }
 if ($csvs) {
     ""
     "## CSV files"
@@ -66,8 +67,8 @@ if ($csvs) {
         $warn = if ($hidden) { " - WARNING: $hidden rows contain invisible chars (zero-width/nbsp) -> strip before parsing" } else { '' }
         "### $(Rel $c.FullName)  ($($lines.Count - 1) data rows, $blank blank lines)$warn"
         "- header: ``$($lines[0])``"
-        if ($lines.Count -gt 1) { "- row 1:  ``$($lines[1])``" }
-        if ($lines.Count -gt 2) { "- last:   ``$($lines[-1])``" }
+        if ($lines.Count -gt 1) { "- row 1:  ``$(Vis $lines[1])``" }
+        if ($lines.Count -gt 2) { "- last:   ``$(Vis $lines[-1])``" }
     }
 }
 

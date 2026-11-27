@@ -1,0 +1,8 @@
+bin/
+obj/
+.vs/
+*.user
+build/
+.gradle/
+local.properties
+!skills/worldskills-helper/templates/**

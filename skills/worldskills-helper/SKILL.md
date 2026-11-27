@@ -30,8 +30,12 @@ Scripts live in `scripts/` next to this file (call them with `powershell -Execut
 - **Functionality over polish.** Build order: DB/model -> data loads -> core features -> validation
   and messages -> layout matching the TP screenshots -> extras. Never spend time on styling
   before every required feature works.
-- **Token-light.** Prefer script output (compact text) over screenshots. Screenshot only to
-  verify a finished screen, at `scale: 0.5`. Never read `bin/`, `obj/`, `build/`, `.gradle/`.
+- **Pure code - never use the user's laptop.** Do NOT use computer-use (screenshots, mouse,
+  keyboard) unless the user explicitly asks. Write files, build with scripts, and test the running
+  app with `Test-WinApp.ps1` / `Test-Android.ps1` (text output, no mouse, window can be minimized
+  or the emulator windowless). The user watches the IDE update live on their own.
+- **Token-light.** Prefer text output. Images only via `Snap-Window.ps1` / `shot:` when layout must be
+  checked against the TP mockup. Never read `bin/`, `obj/`, `build/`, `.gradle/`.
 
 ## Workflow
 
@@ -90,28 +94,46 @@ For each requirement in `ANALYSIS.md`, in plan order:
    (prints only errors). Fix errors before moving on.
 5. Tick the requirement in `ANALYSIS.md`.
 
-### 4. Run and verify
+### 4. Run and verify (pure code)
 
-- Desktop: run the built exe, then use computer-use (the running app is full-tier: click + type)
-  to walk through the feature once; one `scale: 0.5` screenshot per screen.
-- API: `dotnet run`, then hit endpoints with `Invoke-RestMethod` (text, cheap); Swagger only if asked.
-- Android: `Build-Project.ps1` then install/run via Android Studio's Run button (computer-use click)
-  or `adb install`. Emulator reaches the PC API at `http://10.0.2.2:<port>`.
-- Re-check every `ANALYSIS.md` checkbox against the TP before saying it is done. Report honestly
-  what works, what does not, and what was skipped.
+**Desktop (WinForms)** - `Test-WinApp.ps1` drives the app by control Name via window messages and
+accessibility; never moves the mouse; works minimized:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$S/scripts/Test-WinApp.ps1" -Exe "<bin\Debug\App.exe>" -Start -Minimized -Do "tree"
+powershell -ExecutionPolicy Bypass -File "$S/scripts/Test-WinApp.ps1" -Exe "<exe>" -Do "type:textBox1=Admin|type:textBox2=Admin123|click:Login|dialog:OK|window:Admin|read:dataGridView1"
+```
+Actions: `tree`, `click:<name|text>`, `type:<name>=<text>`, `select:<combo>=<item>`, `read:<name>`
+(grids come back as a table), `dialog[:OK]` (MessageBox text), `window:<title>`, `wait:<s>`, `close`.
+Test every validation message and every button the TP mentions. Close the app before rebuilding.
+Layout check only when needed: `Snap-Window.ps1 -Process <App> -Scale 0.6` (window only, not minimized).
+
+**Android** - `Test-Android.ps1` over adb; emulator with no window:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$S/scripts/Test-Android.ps1" -Headless -Do "boot|install:<app-debug.apk>|launch:<package>|screen"
+powershell -ExecutionPolicy Bypass -File "$S/scripts/Test-Android.ps1" -Do "type:#1=Admin|type:#2=Admin123|key:BACK|tap:LOGIN|wait:2|screen|logcat"
+```
+Actions: `boot`, `install`, `launch`, `screen` (text), `tap:<text>`, `type:<#n|label>=<text>`,
+`key:BACK`, `wait`, `shot:<png>`, `logcat` (crashes), `stop`, `kill` (shut emulator when done).
+`key:BACK` after typing closes the keyboard so buttons below are reachable. Toasts are not visible to
+`screen` - prefer on-screen messages, or check with `shot:`. Emulator reaches the PC API at `http://10.0.2.2:<port>`.
+
+**API** - `dotnet run` in the background, then `Invoke-RestMethod` each endpoint.
+
+Re-check every `ANALYSIS.md` checkbox against the TP before saying it is done. Report honestly
+what works, what does not, and what was skipped.
 
 ### 5. Wrap up
 
 Summarize for the user: features done, `TRICKS.md` highlights worth practicing by hand, and the
 fastest manual path for the parts that took longest. Do not commit the competition project unless asked.
 
-## Computer-use notes (important)
+## Why no computer-use (important)
 
-Visual Studio and Android Studio are granted at **click tier** only (no typing, keys, right-click,
-drag-drop) and clicking them is fragile and screenshot-hungry. So: never drive the IDE by clicks for
-coding or building - write files (IDE auto-reloads) and build with `Build-Project.ps1`. Use
-computer-use only for (a) at most one screenshot to confirm the IDE opened, (b) testing the RUNNING
-app (WinForms exe / emulator are full tier: click + type). Never work around the IDE tier limits.
+The user wants their laptop left alone, and the pure-code scripts above cover building and testing.
+If the user explicitly asks for computer-use anyway: Visual Studio / Android Studio are click-only
+there (no typing, keys, right-click, drag) - never work around that.
 
 Tested on this PC (2026-11-27): driving the VS designer by clicks failed. `open_application "Visual
 Studio"` launches a NEW instance instead of focusing the open one, clicks land during splash/layout

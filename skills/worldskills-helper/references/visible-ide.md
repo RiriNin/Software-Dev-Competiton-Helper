@@ -10,7 +10,7 @@ and the IDEs are click-only for computer-use anyway), so this mode uses:
 | Show the user the file | `Open-InIde.ps1 -Path <file>` | Clicking through Solution Explorer |
 | Place controls / BindingSources | Edit `X.Designer.cs` like the designer does, then open the form - the designer re-renders it | Drag from Toolbox (blocked) |
 | Build | `Build-Project.ps1` (errors only) | Click Build + screenshot the Error List |
-| Verify a screen | Run the app, 1 screenshot at `scale: 0.5` | Screenshot after every step |
+| Verify a screen | `Test-WinApp.ps1` / `Test-Android.ps1` (text, no mouse) | Screenshots + clicking the screen |
 
 ## One-time setup (ask the user to do it once, by hand)
 
@@ -26,8 +26,7 @@ Android Studio -> Settings -> Appearance & Behavior -> System Settings:
 1. Open the solution/project visibly once:
    - VS: `Open-InIde.ps1 -Path <x.slnx or x.sln>` (starts VS if not running)
    - Android Studio: `Open-InIde.ps1 -Path <project dir> -Ide studio`
-2. One computer-use screenshot (`scale: 0.5`) to confirm it is open and see the layout. Request
-   access to "Visual Studio" / "Android Studio" first (click tier).
+2. Tell the user it is open (no screenshot needed - the script reports it). They watch the IDE themselves.
 
 ## Per step
 
@@ -83,9 +82,9 @@ Keep each entry short. Always include keyboard shortcuts and the exact menu path
 - Android Studio "Resource Manager" -> drag images into drawable (renames for you).
 - SQL: SSMS -> right-click table -> Select Top 1000 to check imported data quickly.
 
-## Running and testing the app
+## Running and testing the app (pure code - see SKILL.md step 4)
 
-- WinForms: run `bin\Debug\<Name>.exe` via `Start-Process` (or click Start in VS). The app window is
-  full tier: click, type test data, check message boxes. Screenshot each finished screen once.
-- Close the app before the next build (a running exe locks the output and the build fails).
-- Android: Run button in Android Studio (click), emulator window is full tier.
+- WinForms: `Test-WinApp.ps1 -Exe <exe> -Start -Minimized -Do "tree|..."`. Controls by designer Name.
+- Close the app before the next build (`-Do close`): a running exe locks the output and the build fails.
+- Android: `Test-Android.ps1 -Headless -Do "boot|install:<apk>|launch:<pkg>|screen"`; `kill` when done.
+- Never use computer-use for this unless the user asks.

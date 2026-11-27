@@ -166,5 +166,5 @@ partial class Form1
      <TypeInfo>Ns.Models.X, AssemblyName, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null</TypeInfo>
   </GenericObjectDataSource>
   ```
-- If the designer shows an error page after an edit, read the error text (one screenshot), fix
+- If the user reports a designer error page after an edit, ask them for the error text, fix
   Designer.cs, and note the cause in TRICKS.md.

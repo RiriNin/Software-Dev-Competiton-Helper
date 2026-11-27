@@ -15,7 +15,7 @@ skill builds the test project visibly and writes down how to do every step by ha
    - ASP.NET Core Web API + EF Core scaffold (guide)
 3. **Build step by step** while Visual Studio / Android Studio are open on screen (files are written,
    the IDE reloads them), and logs each step in `TRICKS.md` with the manual clicks and shortcuts.
-4. **Verify** by building (errors only) and testing the running app.
+4. **Verify** by building (errors only) and testing the running app in pure code (no mouse/screen use).
 
 ## Install
 
@@ -43,6 +43,12 @@ tick **Reload modified files unless there are unsaved changes**.
 | `Build-Project.ps1` | MSBuild / dotnet / gradlew `--offline`, prints only errors |
 | `Open-InIde.ps1` | Open a solution/file in Visual Studio or Android Studio |
 | `Check-OfflineCache.ps1` | Which NuGet/Gradle versions are usable offline |
+| `Test-WinApp.ps1` | Drive a running WinForms app by control Name (click, type, select, read grids, MessageBoxes) - no mouse, works minimized |
+| `Snap-Window.ps1` | PNG of one app window (not the whole screen), even behind other windows |
+| `Test-Android.ps1` | Drive an Android app over adb on a windowless emulator: tap, type, read screen as text, logcat |
+
+**Pure-code mode:** Claude never takes over your mouse, keyboard or screen. It writes files (your IDE
+shows them live), builds with scripts, and tests the app with the scripts above.
 
 Requirements: Windows, Visual Studio 2026 (18), SQL Server Express (`.\SQLEXPRESS`, Windows auth),
 Android Studio + SDK 37, packages already in the local NuGet/Gradle caches.

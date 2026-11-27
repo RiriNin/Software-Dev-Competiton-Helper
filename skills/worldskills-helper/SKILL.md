@@ -109,16 +109,31 @@ For the Web API, use `dotnet ef dbcontext scaffold` as described in `references/
 
 For each requirement in `ANALYSIS.md`, in plan order:
 
-1. Write/edit the file(s) for **one** small step (e.g. "add the login controls", "bind the grid").
-   For WinForms forms, edit `X.Designer.cs` the way the designer would (see style reference) so the
-   form visibly updates in the VS designer.
-2. Bring it on screen: `scripts/Open-InIde.ps1 -Path <file>` (VS jumps to the file in code view -
-   the user presses Shift+F7 for the designer; Android Studio opens the file).
-3. Append the step to `TRICKS.md` (format in `references/visible-ide.md`): what was done, and the
-   **exact manual IDE steps** (Toolbox, Properties, Data Sources, smart tags, shortcuts) to do it by hand.
-4. After each feature, build: `scripts/Build-Project.ps1 -Path <sln/slnx/csproj or android dir>`
-   (prints only errors). Fix errors before moving on.
+**WinForms = WATCH MODE (default).** The user watches it happen in their open Visual Studio: tabs switch,
+code is typed into the editor, controls appear in the designer, VS builds. `Watch-VS.ps1` drives VS through
+its automation API (DTE) - no mouse, no keystrokes. Never write project files directly with the Write tool
+while VS has the solution open; write the next version to a **stage folder** (scratchpad) and let
+`Watch-VS.ps1 write:` type the difference into VS.
+
+1. One small step at a time (e.g. "login controls", "bind the grid", "Save handler"). Write the new full
+   version of each touched file to `<stage>\<File>`.
+2. Show it in VS:
+   ```powershell
+   $W = "$S/scripts/Watch-VS.ps1"; $P = "<dir with .csproj>"
+   powershell -ExecutionPolicy Bypass -File $W -Project $P -Do "newform:Login"                     # new form (Project -> Add -> Form)
+   powershell -ExecutionPolicy Bypass -File $W -Project $P -Do "write:Login.Designer.cs=<stage>\Login.Designer.cs|designer:Login.cs"
+   powershell -ExecutionPolicy Bypass -File $W -Project $P -Do "write:Login.cs=<stage>\Login.cs|build"
+   ```
+   Designer steps: `write:X.Designer.cs` then `designer:X.cs` so the new controls appear. Code steps: `write:X.cs`.
+   Write the `.cs` handlers BEFORE showing a designer that references them (missing handler = designer error page).
+   Other files (models, Nin.cs): `add:<file>` once it exists on disk, then `write:`.
+3. Append the step to `TRICKS.md` (format in `references/visible-ide.md`): the **exact manual IDE steps**
+   (Toolbox, Properties, Data Sources, smart tags, shortcuts) to do it by hand.
+4. `build` (inside VS) after each feature; fix errors (printed from the Error List) before moving on.
 5. Tick the requirement in `ANALYSIS.md`.
+
+Fast mode (user says "no need to watch"): write files directly and use `Build-Project.ps1`.
+Android Studio has no equivalent API: write files, `Open-InIde.ps1 -Ide studio`, `Build-Project.ps1`.
 
 ### 4. Run and verify (pure code)
 

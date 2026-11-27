@@ -1,3 +1,6 @@
+> **Watch mode:** `scripts/Watch-VS.ps1` (DTE automation) is the default for WinForms - see SKILL.md step 3.
+> With it, VS updates the .csproj itself (`add:` / `newform:`), so the reload prompts below do not happen.
+
 # Visible IDE mode (token-light)
 
 The user wants to **watch** the system being built in Visual Studio / Android Studio and learn
@@ -6,10 +9,10 @@ and the IDEs are click-only for computer-use anyway), so this mode uses:
 
 | Need | Cheap way (do this) | Expensive way (avoid) |
 |---|---|---|
-| Put code in the IDE | Write the file; IDE auto-reloads it | Typing in the editor (blocked anyway) |
-| Show the user the file | `Open-InIde.ps1 -Path <file>` | Clicking through Solution Explorer |
-| Place controls / BindingSources | Edit `X.Designer.cs` like the designer does, then open the form - the designer re-renders it | Drag from Toolbox (blocked) |
-| Build | `Build-Project.ps1` (errors only) | Click Build + screenshot the Error List |
+| Put code in the IDE | `Watch-VS.ps1 write:` types the changed lines into VS's editor (DTE) | Typing with computer-use (blocked anyway) |
+| Show the user the file | `Watch-VS.ps1 open:` / `designer:` (tab switches) | Clicking through Solution Explorer |
+| Place controls / BindingSources | `write:X.Designer.cs` then `designer:X.cs` - the controls appear in the designer | Drag from Toolbox (blocked) |
+| Build | `Watch-VS.ps1 build` (inside VS, errors as text) or `Build-Project.ps1` | Click Build + screenshot the Error List |
 | Verify a screen | `Test-WinApp.ps1` / `Test-Android.ps1` (text, no mouse) | Screenshots + clicking the screen |
 
 ## One-time setup (ask the user to do it once, by hand)

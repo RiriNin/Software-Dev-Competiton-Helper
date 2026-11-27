@@ -13,8 +13,7 @@ skill builds the test project visibly and writes down how to do every step by ha
    - EF6 "Code First from database" model generated from the live DB (same naming as the VS wizard)
    - Android Jetpack Compose + Navigation Compose (NavHost) + material-icons-extended
    - ASP.NET Core Web API + EF Core scaffold (guide)
-3. **Build step by step** while Visual Studio / Android Studio are open on screen (files are written,
-   the IDE reloads them), and logs each step in `TRICKS.md` with the manual clicks and shortcuts.
+3. **Build step by step, visibly** - in watch mode you see Visual Studio switch tabs, the code being typed and the\n   controls appearing in the designer - and log each step in `TRICKS.md` with the manual clicks and shortcuts.
 4. **Verify** by building (errors only) and testing the running app in pure code (no mouse/screen use).
 
 ## Install
@@ -42,6 +41,7 @@ tick **Reload modified files unless there are unsaved changes**.
 | `New-WinFormsProject.ps1` | New WinForms + EF6 solution (offline), builds, opens VS |
 | `New-AndroidProject.ps1` | New Compose + NavHost app (offline), copies TP images to drawable |
 | `Build-Project.ps1` | MSBuild / dotnet / gradlew `--offline`, prints only errors |
+| `Watch-VS.ps1` | **Watch mode**: drives your open Visual Studio (DTE) - new forms, tabs switching, code typed into the editor, controls appearing in the designer, build/run in VS. No mouse or keyboard |
 | `Open-InIde.ps1` | Open a solution/file in Visual Studio or Android Studio |
 | `Check-OfflineCache.ps1` | Which NuGet/Gradle versions are usable offline |
 | `Inspect-Csv.ps1` | Finds CSV sabotage (zero-width/invisible chars, BOM, bad dates/numbers, case variants, duplicates, broken references) and gives the SQL fix |

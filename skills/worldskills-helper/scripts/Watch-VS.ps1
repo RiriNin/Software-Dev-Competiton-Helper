@@ -1,0 +1,156 @@
+<#
+.SYNOPSIS
+  WATCH MODE: makes the work visible in the user's running Visual Studio through its automation API (DTE)
+  - no mouse, no keystrokes. Tabs switch to the file being worked on, changed lines are typed into the
+  editor line by line, the form designer is shown so new controls appear, builds/runs happen inside VS.
+  The user should not type in VS while it runs.
+
+.PARAMETER Do  Actions in order, one string separated by |  (paths relative to -Project dir or absolute):
+    newform:<Name>                Project -> Add -> Form: empty form files added to the project, shown in the designer
+    designer:<Form.cs>            show the form in the designer (tab switches)
+    open:<file>                   show the file in code view
+    write:<file>=<staged file>    type the changes into the open editor: only the lines that differ from the
+                                  staged file are deleted/typed, the view follows the caret, then saved
+    add:<file>[@<parent.cs>]      add an existing file to the project (VS updates the .csproj itself, no reload
+                                  prompt); @parent nests it, e.g. add:Login.Designer.cs@Login.cs
+    build                         build inside VS (Output window), prints errors from the Error List
+    run | stop                    start / stop debugging (F5 / Shift+F5)
+    wait:<seconds>
+.PARAMETER Delay  milliseconds per typed line (default 35) - higher = easier to follow
+.EXAMPLE
+  Watch-VS.ps1 -Project C:\Comp\App\App -Do "designer:Form1.cs|write:Form1.Designer.cs=C:\stage\Form1.Designer.cs|designer:Form1.cs|write:Form1.cs=C:\stage\Form1.cs|build"
+#>
+param(
+    [Parameter(Mandatory)] [string]$Project,     # folder with the .csproj
+    [string[]]$Do,
+    [int]$Delay = 35
+)
+$ErrorActionPreference = 'Stop'
+$VIEW_CODE = '{7651A701-06E5-11D1-8EBD-00A0C90F26EA}'
+$VIEW_DESIGNER = '{7651A702-06E5-11D1-8EBD-00A0C90F26EA}'
+
+$dte = $null
+foreach ($id in 'VisualStudio.DTE.18.0', 'VisualStudio.DTE.17.0', 'VisualStudio.DTE') {
+    try { $dte = [Runtime.InteropServices.Marshal]::GetActiveObject($id); break } catch { }
+}
+if (-not $dte) { throw 'Visual Studio is not running - open the solution first (Open-InIde.ps1).' }
+
+function Full($f) { if ([IO.Path]::IsPathRooted($f)) { $f } else { Join-Path $Project $f } }
+function Item($f) {
+    $it = $dte.Solution.FindProjectItem((Full $f))
+    if (-not $it) { throw "'$f' is not in the solution (add it first with add:)" }
+    $it
+}
+function Show-Code($f) {
+    $path = (Item $f).FileNames(1)
+    for ($k = 0; $k -lt 20; $k++) {   # a form that is still loading in the designer needs a moment
+        try {
+            $w = $dte.ItemOperations.OpenFile($path, $VIEW_CODE); [void]$w.Activate()
+            $d = $dte.ActiveDocument
+            if ($d -and $d.FullName -eq $path) { return , $d }   # ',' stops PowerShell unrolling the COM object
+        } catch { }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "could not open $f in code view"
+}
+function Get-Lines($td) {
+    $all = $td.StartPoint.CreateEditPoint().GetText($td.EndPoint)
+    , ($all -split "`r?`n")
+}
+
+$Do = @($Do | ForEach-Object { $_ -split '\|' } | Where-Object { $_ })
+[void]$dte.MainWindow.Activate()
+foreach ($a in $Do) {
+    $verb, $arg = $a.Split(':', 2)
+    try {
+        switch ($verb) {
+            'designer' {
+                $w = (Item $arg).Open($VIEW_DESIGNER); [void]$w.Activate()
+                Start-Sleep -Milliseconds 1200
+                "designer: $arg"
+            }
+            'open' { [void](Show-Code $arg); "open: $arg" }
+            'write' {
+                $target, $src = $arg.Split('=', 2)
+                $new = ([IO.File]::ReadAllText($src).TrimEnd("`r", "`n")) -split "`r?`n"
+                $doc = @(Show-Code $target)[-1]
+                $td = $doc.Object('TextDocument')
+                $old = Get-Lines $td
+                while ($old.Count -gt 0 -and $old[-1] -eq '') { $old = $old[0..($old.Count - 2)] }
+                # same lines at the top and bottom are kept; only the middle is retyped
+                $i = 0; while ($i -lt $old.Count -and $i -lt $new.Count -and $old[$i] -eq $new[$i]) { $i++ }
+                $j = 0; while ($j -lt ($old.Count - $i) -and $j -lt ($new.Count - $i) -and $old[$old.Count - 1 - $j] -eq $new[$new.Count - 1 - $j]) { $j++ }
+                $delFrom = $i + 1; $delTo = $old.Count - $j     # 1-based old lines to remove
+                $ins = if ($new.Count - $j -gt $i) { $new[$i..($new.Count - $j - 1)] } else { @() }
+                if ($delTo -lt $delFrom -and $ins.Count -eq 0) { "write ${target}: no changes"; break }
+
+                $ep = $td.StartPoint.CreateEditPoint(); $ep.MoveToLineAndOffset($delFrom, 1)
+                if ($delTo -ge $delFrom) {
+                    $end = $td.StartPoint.CreateEditPoint()
+                    if ($delTo + 1 -le $old.Count -or $j -gt 0) { $end.MoveToLineAndOffset($delTo + 1, 1) } else { $end.EndOfDocument() }
+                    $ep.Delete($end)
+                }
+                $atEnd = ($j -eq 0 -and $delFrom -gt $old.Count)
+                if ($atEnd -and $i -gt 0) { $ep.EndOfDocument(); $ep.Insert("`r`n") }
+                foreach ($line in $ins) {
+                    $ep.Insert($line + "`r`n")
+                    $td.Selection.MoveToLineAndOffset([Math]::Max(1, $ep.Line - 1), 1)
+                    if ($Delay) { Start-Sleep -Milliseconds $Delay }
+                }
+                $doc.Save() | Out-Null
+                "write ${target}: -$([Math]::Max(0, $delTo - $delFrom + 1)) +$($ins.Count) lines (at line $delFrom), saved"
+            }
+            'newform' {
+                # = Project -> Add -> Form (Windows Forms): empty form files, added to the project, shown in the designer
+                $name = $arg
+                if (Test-Path (Full "$name.cs")) { throw "$name.cs already exists" }
+                $ns = ([regex]::Match([IO.File]::ReadAllText((Get-ChildItem $Project -Filter *.csproj | Select-Object -First 1).FullName), '<RootNamespace>([^<]+)')).Groups[1].Value
+                $tpl = Join-Path (Split-Path $PSScriptRoot) 'templates\winforms-ef6\__NAME__'
+                $enc = New-Object Text.UTF8Encoding $true
+                $d = [IO.File]::ReadAllText("$tpl\Form1.Designer.cs").Replace('__NAME__', $ns).Replace('partial class Form1', "partial class $name").Replace('this.Name = "Form1";', "this.Name = `"$name`";").Replace("this.Text = `"$ns`";", "this.Text = `"$name`";")
+                $d = [regex]::Replace($d, '\s*this\.Load \+= new System\.EventHandler\(this\.Form1_Load\);', '')
+                [IO.File]::WriteAllText((Full "$name.Designer.cs"), $d, $enc)
+                $c = "using System;`r`nusing System.Collections.Generic;`r`nusing System.ComponentModel;`r`nusing System.Data;`r`nusing System.Drawing;`r`nusing System.Linq;`r`nusing System.Text;`r`nusing System.Threading.Tasks;`r`nusing System.Windows.Forms;`r`n`r`nnamespace $ns`r`n{`r`n    public partial class $name : Form`r`n    {`r`n        public $name()`r`n        {`r`n            InitializeComponent();`r`n        }`r`n    }`r`n}`r`n"
+                [IO.File]::WriteAllText((Full "$name.cs"), $c, $enc)
+                Copy-Item "$tpl\Form1.resx" (Full "$name.resx")
+                $proj = $dte.Solution.Projects | Where-Object { $_.FullName -and (Split-Path $_.FullName) -eq $Project.TrimEnd('\') } | Select-Object -First 1
+                if (-not $proj) { $proj = $dte.Solution.Projects.Item(1) }
+                [void]$proj.ProjectItems.AddFromFile((Full "$name.cs"))   # VS nests Designer.cs + resx itself
+                $proj.Save()
+                $w = (Item "$name.cs").Open($VIEW_DESIGNER); [void]$w.Activate(); Start-Sleep -Milliseconds 1500
+                "newform: $name (empty form in the designer)"
+            }
+            'add' {
+                $file, $parent = $arg.Split('@', 2)
+                $path = Full $file
+                if (-not (Test-Path $path)) { throw "$path does not exist on disk" }
+                if ($dte.Solution.FindProjectItem($path)) { "add: $file already in project"; break }
+                if ($parent) { [void](Item $parent).ProjectItems.AddFromFile($path) }
+                else {
+                    $proj = $dte.Solution.Projects | Where-Object { $_.FullName -and (Split-Path $_.FullName) -eq $Project.TrimEnd('\') } | Select-Object -First 1
+                    if (-not $proj) { $proj = $dte.Solution.Projects.Item(1) }
+                    [void]$proj.ProjectItems.AddFromFile($path)
+                }
+                $dte.Solution.Projects | ForEach-Object { try { $_.Save() } catch { } }
+                "add: $file$(if ($parent) { " (under $parent)" })"
+            }
+            'build' {
+                $dte.ExecuteCommand('View.Output')
+                $dte.Documents.SaveAll()
+                $dte.Solution.SolutionBuild.Build($true)
+                $failed = $dte.Solution.SolutionBuild.LastBuildInfo
+                if ($failed -eq 0) { 'build: OK' }
+                else {
+                    "build: FAILED ($failed project(s))"
+                    $dte.ExecuteCommand('View.ErrorList')
+                    $errs = $dte.ToolWindows.ErrorList.ErrorItems
+                    for ($k = 1; $k -le [Math]::Min($errs.Count, 15); $k++) { $e = $errs.Item($k); "  $([IO.Path]::GetFileName($e.FileName))($($e.Line)): $($e.Description)" }
+                }
+            }
+            'run' { $dte.Debugger.Go($false); 'run: started (F5)' }
+            'stop' { if ($dte.Debugger.CurrentMode -ne 1) { $dte.Debugger.Stop($true) }; 'stop: done' }
+            'wait' { Start-Sleep -Seconds ([double]$arg) }
+            default { "unknown action '$a'" }
+        }
+    } catch { "ERROR ${a} (line $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message)" }
+}

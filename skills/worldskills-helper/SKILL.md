@@ -115,18 +115,28 @@ its automation API (DTE) - no mouse, no keystrokes. Never write project files di
 while VS has the solution open; write the next version to a **stage folder** (scratchpad) and let
 `Watch-VS.ps1 write:` type the difference into VS.
 
-1. One small step at a time (e.g. "login controls", "bind the grid", "Save handler"). Write the new full
-   version of each touched file to `<stage>\<File>`.
-2. Show it in VS:
+1. One small step at a time (e.g. "login controls", "bind the grid", "Save handler").
+2. **Forms are built in the REAL designer, live** (the user sees each control appear, get selected, and its
+   values change in the Properties window; VS writes Designer.cs itself - never hand-write Designer.cs in watch mode):
    ```powershell
    $W = "$S/scripts/Watch-VS.ps1"; $P = "<dir with .csproj>"
-   powershell -ExecutionPolicy Bypass -File $W -Project $P -Do "newform:Login"                     # new form (Project -> Add -> Form)
-   powershell -ExecutionPolicy Bypass -File $W -Project $P -Do "write:Login.Designer.cs=<stage>\Login.Designer.cs|designer:Login.cs"
-   powershell -ExecutionPolicy Bypass -File $W -Project $P -Do "write:Login.cs=<stage>\Login.cs|build"
+   powershell -ExecutionPolicy Bypass -File $W -Project $P -Pace 450 -Do (@(
+     'newform:Login',                                             # Project -> Add -> Form
+     'set:Login.Text=Login - PHVM', 'set:Login.ClientSize=520, 310',
+     'place:GroupBox=groupBox1', 'set:groupBox1.Text=Login', 'set:groupBox1.Location=140, 40', 'set:groupBox1.Size=240, 230',
+     'place:TextBox=textBox1@groupBox1', 'set:textBox1.Location=20, 42',
+     'place:Button=button1@groupBox1', 'set:button1.Text=Login',
+     'place:BindingSource=vendorBindingSource', 'set:vendorBindingSource.DataSource=typeof:PHVMngt.Models.Vendor',
+     'set:dataGridView1.DataSource=@vendorBindingSource',         # grid columns are generated like the smart tag
+     'columns:dataGridView1=Name,Specialty', 'set:nameDataGridViewTextBoxColumn.HeaderText=Vendor',   # Edit Columns
+     'event:button1.Click=button1_Click'                          # handler stub appears in Login.cs
+   ) -join '|')
+   powershell -ExecutionPolicy Bypass -File $W -Project $P -Do "write:Login.cs=<stage>\Login.cs|build"   # type the handler bodies
    ```
-   Designer steps: `write:X.Designer.cs` then `designer:X.cs` so the new controls appear. Code steps: `write:X.cs`.
-   Write the `.cs` handlers BEFORE showing a designer that references them (missing handler = designer error page).
+   Code files: write the new full version to `<stage>\<File>`, then `write:` types only the changed lines.
    Other files (models, Nin.cs): `add:<file>` once it exists on disk, then `write:`.
+   Needs the NuGet Package Manager in VS (default): designer commands run inside VS through its Package
+   Manager Console host. The first call opens that console - normal.
 3. Append the step to `TRICKS.md` (format in `references/visible-ide.md`): the **exact manual IDE steps**
    (Toolbox, Properties, Data Sources, smart tags, shortcuts) to do it by hand.
 4. `build` (inside VS) after each feature; fix errors (printed from the Error List) before moving on.

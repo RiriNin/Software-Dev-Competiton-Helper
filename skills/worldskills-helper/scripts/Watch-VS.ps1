@@ -16,14 +16,30 @@
     build                         build inside VS (Output window), prints errors from the Error List
     run | stop                    start / stop debugging (F5 / Shift+F5)
     wait:<seconds>
+  Live designer (real WinForms designer inside VS - VS writes Designer.cs itself). Apply to the form of the
+  last designer:/newform: action:
+    place:<Type>=<name>[@<parent>]   = double-click <Type> in the Toolbox (Button, TextBox, DataGridView, BindingSource,
+                                     Timer, GroupBox, ...); @parent places it inside a panel/groupbox
+    set:<name>.<Prop>=<value>        = type the value in the Properties window (control gets selected first).
+                                     Values as in the Properties window: Location=40, 60  Size=100, 30
+                                     Anchor=Top, Left, Right  Dock=Fill  BackColor=LightBlue  Font=Segoe UI, 10pt
+                                     @other = reference a component (DataSource=@productBindingSource)
+                                     typeof:<Type> = a type (bindingSource.DataSource=typeof:PHVMngt.Models.Product)
+                                     \n in text = new line. Form itself: set:<FormName>.Text=Login - PHVM
+    event:<name>.<Event>=<handler>   = double-click the event (lightning tab): creates the handler stub in the .cs
+    columns:<grid>=<Prop1,Prop2,...>  = smart tag -> Edit Columns: keep only these (by DataPropertyName), in this order;
+                                     then set:<col>.HeaderText=... on e.g. nameDataGridViewTextBoxColumn
+    select:<name> | delete:<name>
 .PARAMETER Delay  milliseconds per typed line (default 35) - higher = easier to follow
+.PARAMETER Pace   milliseconds between live designer steps (default 500)
 .EXAMPLE
   Watch-VS.ps1 -Project C:\Comp\App\App -Do "designer:Form1.cs|write:Form1.Designer.cs=C:\stage\Form1.Designer.cs|designer:Form1.cs|write:Form1.cs=C:\stage\Form1.cs|build"
 #>
 param(
     [Parameter(Mandatory)] [string]$Project,     # folder with the .csproj
     [string[]]$Do,
-    [int]$Delay = 35
+    [int]$Delay = 35,
+    [int]$Pace = 500
 )
 $ErrorActionPreference = 'Stop'
 $VIEW_CODE = '{7651A701-06E5-11D1-8EBD-00A0C90F26EA}'
@@ -58,14 +74,55 @@ function Get-Lines($td) {
     , ($all -split "`r?`n")
 }
 
+# ---- live designer: commands are batched and run INSIDE VS (Package Manager Console host) by vs-designer-runner.ps1
+$script:form = $null
+$script:batch = New-Object System.Collections.ArrayList
+$tmp = Join-Path $env:TEMP 'wsh-designer'; New-Item -ItemType Directory -Force $tmp | Out-Null
+function Flush-Designer {
+    if ($script:batch.Count -eq 0) { return }
+    if (-not $script:form) { $script:batch.Clear(); throw 'designer actions need a form first (designer:<Form.cs> or newform:<Name>)' }
+    $T = [char]9
+    $lines = @("form$T$($script:form)", 'props') + $script:batch + @('save')
+    $cmd = Join-Path $tmp 'cmd.txt'; $out = Join-Path $tmp 'out.txt'
+    [IO.File]::WriteAllLines($cmd, [string[]]$lines); Remove-Item $out -ErrorAction SilentlyContinue
+    $runner = Join-Path $PSScriptRoot 'vs-designer-runner.ps1'
+    $pmc = "`$wshCmd='$cmd'; `$wshOut='$out'; Invoke-Expression ([IO.File]::ReadAllText('$runner'))"
+    $sent = $false
+    for ($k = 0; $k -lt 30 -and -not $sent; $k++) { try { $dte.ExecuteCommand('View.PackageManagerConsole', $pmc); $sent = $true } catch { Start-Sleep 1 } }   # VS busy -> retry
+    if (-not $sent) { throw 'Visual Studio did not accept the command (busy?) - Tools > NuGet Package Manager must be installed' }
+    $limit = 30 + $script:batch.Count * ([Math]::Max($Pace, 200) / 1000 + 2)
+    for ($k = 0; $k -lt $limit -and -not (Test-Path $out); $k++) { Start-Sleep 1 }
+    $script:batch.Clear()
+    if (-not (Test-Path $out)) { throw 'no answer from inside Visual Studio (open View > Other Windows > Package Manager Console to see why)' }
+    Get-Content $out | Where-Object { $_ -ne 'DONE' } | ForEach-Object { "  $_" }
+}
+function Add-Designer([string[]]$parts) {
+    $T = [char]9
+    [void]$script:batch.Add(($parts -join $T))
+    if ($Pace -gt 0) { [void]$script:batch.Add("sleep$T$Pace") }
+}
+
 $Do = @($Do | ForEach-Object { $_ -split '\|' } | Where-Object { $_ })
 [void]$dte.MainWindow.Activate()
 foreach ($a in $Do) {
     $verb, $arg = $a.Split(':', 2)
     try {
+        if ($verb -in 'place', 'set', 'event', 'select', 'delete', 'columns') {
+            switch ($verb) {
+                'place'  { $type, $rest = $arg.Split('=', 2); $name, $parent = "$rest".Split('@', 2); Add-Designer @('place', $type, $name, "$parent") }
+                'set'    { $lhs, $val = $arg.Split('=', 2); $n, $prop = $lhs.Split('.', 2); Add-Designer @('set', $n, $prop, $val) }
+                'event'  { $lhs, $hd = $arg.Split('=', 2); $n, $ev = $lhs.Split('.', 2); Add-Designer @('event', $n, $ev, $hd) }
+                'select' { Add-Designer @('select', $arg) }
+                'delete' { Add-Designer @('delete', $arg) }
+                'columns' { $g, $keep = $arg.Split('=', 2); Add-Designer @('columns', $g, $keep) }
+            }
+            continue
+        }
+        Flush-Designer
         switch ($verb) {
             'designer' {
                 $w = (Item $arg).Open($VIEW_DESIGNER); [void]$w.Activate()
+                $script:form = (Item $arg).FileNames(1)
                 Start-Sleep -Milliseconds 1200
                 "designer: $arg"
             }
@@ -117,7 +174,7 @@ foreach ($a in $Do) {
                 if (-not $proj) { $proj = $dte.Solution.Projects.Item(1) }
                 [void]$proj.ProjectItems.AddFromFile((Full "$name.cs"))   # VS nests Designer.cs + resx itself
                 $proj.Save()
-                $w = (Item "$name.cs").Open($VIEW_DESIGNER); [void]$w.Activate(); Start-Sleep -Milliseconds 1500
+                $w = (Item "$name.cs").Open($VIEW_DESIGNER); [void]$w.Activate(); Start-Sleep -Milliseconds 1500; $script:form = Full "$name.cs"
                 "newform: $name (empty form in the designer)"
             }
             'add' {
@@ -154,3 +211,4 @@ foreach ($a in $Do) {
         }
     } catch { "ERROR ${a} (line $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message)" }
 }
+try { Flush-Designer } catch { "ERROR designer: $($_.Exception.Message)" }

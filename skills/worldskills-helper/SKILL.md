@@ -55,6 +55,16 @@ powershell -ExecutionPolicy Bypass -File "$S/scripts/Import-Sql.ps1" -SqlFile "<
 powershell -ExecutionPolicy Bypass -File "$S/scripts/Get-DbSchema.ps1" -Database "<DbName>"
 ```
 
+**Always run the CSV trap inspector** when the TP has CSV files (competitions sabotage them:
+zero-width spaces inside numbers, BOMs, NBSP, bad dates, case variants, duplicates, broken references):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$S/scripts/Inspect-Csv.ps1" -Path "<resources folder>"
+```
+Put every trap in `ANALYSIS.md` with its handling, and in `TRICKS.md` explain how to spot it by hand.
+Import code must: `Clean()` every field, parse with `InvariantCulture`, skip+count bad rows, and map CSV ids to
+new entity objects with a Dictionary (IDENTITY ids will NOT equal the CSV ids - EF can insert in any order).
+
 Write `ANALYSIS.md` in the project folder (template in `references/analyze.md`): project type,
 every requirement as a checkbox, screens, tables, endpoints, assets, business rules,
 traps/edge cases, and the build plan. **Show the user the requirement list and plan, and ask
@@ -104,8 +114,14 @@ powershell -ExecutionPolicy Bypass -File "$S/scripts/Test-WinApp.ps1" -Exe "<bin
 powershell -ExecutionPolicy Bypass -File "$S/scripts/Test-WinApp.ps1" -Exe "<exe>" -Do "type:textBox1=Admin|type:textBox2=Admin123|click:Login|dialog:OK|window:Admin|read:dataGridView1"
 ```
 Actions: `tree`, `click:<name|text>`, `type:<name>=<text>`, `select:<combo>=<item>`, `read:<name>`
-(grids come back as a table), `dialog[:OK]` (MessageBox text), `window:<title>`, `wait:<s>`, `close`.
+(grids come back as a table), `row:<grid>=<n>` (select data row n), `dialog[:Yes|No|OK]` (MessageBox text),
+`window:<title>`, `wait:<s>`, `close`. Repeated names inside user controls: path `card3/button1`
+(give each UserControl instance a unique `Name` at runtime, e.g. `"card" + id`). Use paths like
+`panel1/label3` whenever a name could exist twice. Verify numbers against SQL with `sqlcmd`.
 Test every validation message and every button the TP mentions. Close the app before rebuilding.
+Not drivable (check by hand, say so): column-header sort clicks, DateTimePicker values, password masking,
+double-click on grid rows. A posted click on a Label/UserControl raises MouseDown but NOT Click when the
+window is covered - handle selection on MouseDown.
 Layout check only when needed: `Snap-Window.ps1 -Process <App> -Scale 0.6` (window only, not minimized).
 
 **Android** - `Test-Android.ps1` over adb; emulator with no window:

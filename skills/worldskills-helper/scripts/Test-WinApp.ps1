@@ -8,7 +8,10 @@
 .PARAMETER Exe   Path to the .exe. With -Start it (re)launches it; otherwise attaches to the running one.
 .PARAMETER Do    Actions in order, one string separated by |  (or several arguments):
     tree                      list controls: type, Name, text/value, [disabled]/[hidden]
-    click:<name|text>         press a button / checkbox / radio (safe if it opens a modal MessageBox)
+    click:<name|text>         press a button / checkbox / radio (safe if it opens a modal MessageBox);
+                              on labels / panels / user controls it posts a click message (no real mouse)
+    <parent>/<name>           path for repeated names inside user controls, e.g. click:card3/button1
+    row:<grid>=<n>            select data row n (0-based) of a DataGridView -> BindingSource.Current
     type:<name>=<text>        set a TextBox's text (fires TextChanged)
     select:<name>=<item>      choose a ComboBox item (fires SelectedIndexChanged)
     read:<name>               a control's text; DataGridView -> table (first -MaxRows rows)
@@ -33,7 +36,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, Accessibility
 
 if (-not ('WinDrv' -as [type])) {
 Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @'
-using System; using System.Text; using System.Collections.Generic; using System.Threading;
+using System; using System.Linq; using System.Text; using System.Collections.Generic; using System.Threading;
 using System.Runtime.InteropServices; using Accessibility;
 
 public class Ctl { public IntPtr H; public IntPtr Parent; public string Name, Cls, Text; public bool Visible, Enabled; public int Depth; }
@@ -131,6 +134,39 @@ public static class WinDrv {
         StringBuilder sb = new StringBuilder(len + 1); SendMessage(h, 0x0148, (IntPtr)i, sb); return sb.ToString();
     }
     public static void Click(IntPtr h) { PostMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); }   // BM_CLICK (native dialog buttons)
+    // mouse-free click for labels / panels / user controls: posts button down+up messages to the control only
+    public static void PostClick(IntPtr h) {
+        IntPtr lp = (IntPtr)((5 << 16) | 5);
+        PostMessage(h, 0x0201, (IntPtr)1, lp);   // WM_LBUTTONDOWN
+        PostMessage(h, 0x0202, IntPtr.Zero, lp); // WM_LBUTTONUP
+    }
+    [DllImport("oleacc.dll")] static extern int AccessibleChildren(IAccessible a, int start, int count, [Out] object[] kids, out int got);
+    // select a DataGridView row (by "Row n" accessible name) -> makes it the current row / BindingSource.Current
+    public static bool SelectRow(IntPtr grid, int index) {
+        bool ok = false; Exception err = null;
+        var t = new Thread(() => {
+            try {
+                Guid g = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71"); object o;
+                AccessibleObjectFromWindow(grid, 0xFFFFFFFC, ref g, out o);
+                var acc = (IAccessible)o; int n = acc.accChildCount; var kids = new object[n]; int got;
+                AccessibleChildren(acc, 0, n, kids, out got);
+                foreach (var k in kids) {
+                    var a = k as IAccessible; if (a == null) continue;
+                    if ((string)a.get_accName(0) == "Row " + index) {
+                        object[] cells = new object[Math.Max(a.accChildCount, 1)]; int gc;
+                        AccessibleChildren(a, 0, cells.Length, cells, out gc);
+                        var cell = cells.OfType<IAccessible>().Skip(1).FirstOrDefault() ?? a;   // skip the row header cell
+                        cell.accSelect(3, 0); a.accSelect(3, 0); ok = true; break;           // TAKEFOCUS | TAKESELECTION
+                    }
+                }
+            } catch (Exception e) { err = e; }
+        });
+        t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start(); t.Join(4000);
+        if (err != null) throw err;
+        return ok;
+    }
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    public static bool Alive(IntPtr h) { return IsWindow(h) && IsWindowVisible(h); }
     public static void Close(IntPtr h) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }   // WM_CLOSE
 }
 '@
@@ -149,23 +185,50 @@ if ($Start) {
 
 function Short($cls) {
     switch -regex ($cls) {
-        'BUTTON' { 'Button' } 'EDIT' { 'TextBox' } 'COMBOBOX' { 'ComboBox' } 'LISTBOX' { 'ListBox' } 'STATIC' { 'Label' }
+        'BUTTON' { 'Button'; break } 'EDIT' { 'TextBox' } 'COMBOBOX' { 'ComboBox' } 'LISTBOX' { 'ListBox' } 'STATIC' { 'Label' }
         'RichEdit' { 'RichTextBox' } 'SysDateTimePick' { 'DateTimePicker' } 'SysListView' { 'ListView' } 'SysTreeView' { 'TreeView' }
         'msctls_updown|UPDOWN' { 'NumericUpDown' } 'SysTabControl' { 'TabControl' } '#32770' { 'Dialog' }
-        'WindowsForms10\.Window\.8' { 'Panel/Control' } 'WindowsForms10\.Window' { 'Control' } default { $cls }
+        'WindowsForms10\.Window\.8' { 'Panel/Control'; break } 'WindowsForms10\.Window' { 'Control' } default { $cls }
     }
 }
 function Forms { @([WinDrv]::TopWindows($proc.Id) | Where-Object { [WinDrv]::Cls($_) -ne '#32770' -and [WinDrv]::Text($_) -ne '' }) }
-for ($i = 0; $i -lt 60 -and -not (Forms); $i++) { Start-Sleep -Milliseconds 500; $proc.Refresh(); if ($proc.HasExited) { throw "$procName exited (crash on start? exit code $($proc.ExitCode))" } }
+function Any-Window { @([WinDrv]::TopWindows($proc.Id)) }
+for ($i = 0; $i -lt 60 -and -not (Any-Window); $i++) { Start-Sleep -Milliseconds 500; $proc.Refresh(); if ($proc.HasExited) { throw "$procName exited (crash on start? exit code $($proc.ExitCode))" } }
 $form = Forms | Select-Object -First 1
+if (-not $form) { $form = Any-Window | Select-Object -First 1 }   # e.g. a MessageBox shown before the first form
 if (-not $form) { throw "No window for $procName after 30s." }
+function Refresh-Form {
+    # current form closed/hidden (dialog answered, login hidden after login) -> switch to the visible form
+    if (-not [WinDrv]::Alive($script:form) -or [WinDrv]::Cls($script:form) -eq '#32770') {
+        for ($i = 0; $i -lt 20; $i++) {
+            $f = Forms | Select-Object -First 1
+            if ($f) { if ($f -ne $script:form) { $script:form = $f; "(now on form '$([WinDrv]::Text($f))')" }; return }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
 
+function Find-In($list, [string]$key) {
+    $c = $list | Where-Object { $_.Name -eq $key } | Select-Object -First 1
+    if (-not $c) {   # by visible text: prefer buttons (a GroupBox can have the same caption as its button)
+        $m = @($list | Where-Object { ($_.Text -replace '&', '') -eq $key -and $_.Visible })
+        $c = @($m | Where-Object { $_.Cls -match 'BUTTON' }) + $m | Select-Object -First 1
+    }
+    $c
+}
 function Find-Ctl([string]$key) {
+    # "card3/button1" = button1 inside card3 (same control name repeated in user controls)
     # retry: right after a click the app may be busy (e.g. first EF query) and not answer name requests
     for ($i = 0; $i -lt 10; $i++) {
-        $all = [WinDrv]::Children($script:form)
-        $c = $all | Where-Object { $_.Name -eq $key } | Select-Object -First 1
-        if (-not $c) { $c = $all | Where-Object { $_.Text -eq $key -and $_.Visible } | Select-Object -First 1 }
+        $all = @([WinDrv]::Children($script:form))
+        $scope = $all; $c = $null
+        foreach ($part in $key.Split('/')) {
+            $c = Find-In $scope $part
+            if (-not $c) { break }
+            $idx = [array]::IndexOf($all, $c); $sub = @()
+            for ($j = $idx + 1; $j -lt $all.Count -and $all[$j].Depth -gt $c.Depth; $j++) { $sub += $all[$j] }
+            $scope = $sub
+        }
         if ($c) { return $c }
         Start-Sleep -Milliseconds 700
     }
@@ -208,6 +271,7 @@ $Do = @($Do | ForEach-Object { $_ -split '\|' } | Where-Object { $_ })
 "[$procName pid $($proc.Id)] form: '$([WinDrv]::Text($form))'"
 foreach ($a in $Do) {
     $verb, $arg = $a.Split(':', 2)
+    if ($verb -notin 'dialog', 'wait', 'window') { Refresh-Form }
     try {
         switch ($verb) {
             'tree' {
@@ -230,11 +294,21 @@ foreach ($a in $Do) {
             'click' {
                 $c = Find-Ctl $arg
                 if (-not $c.Enabled) { "click ${arg}: DISABLED"; break }
-                $done = [WinDrv]::DoDefault($c.H, 3000)
-                "click ${arg}: " + $(if ($done) { 'ok' } else { 'ok - a modal dialog is open (use dialog)' })
+                if (-not $c.Visible) { "click ${arg}: HIDDEN"; break }
+                if ($c.Cls -match 'BUTTON') {
+                    $done = [WinDrv]::DoDefault($c.H, 3000)
+                    "click ${arg}: " + $(if ($done) { 'ok' } else { 'ok - a modal dialog is open (use dialog)' })
+                } else {
+                    [WinDrv]::PostClick($c.H); Start-Sleep -Milliseconds 300; "click ${arg}: ok (posted click)"
+                }
             }
             'type' {
                 $n, $v = $arg.Split('=', 2); $c = Find-Ctl $n
+                # NumericUpDown / editable combo: the text lives in an inner EDIT child -> type there (marks it as user-edited)
+                if ($c.Cls -notmatch 'EDIT') {
+                    $inner = [WinDrv]::Children($c.H) | Where-Object { $_.Cls -match 'EDIT' } | Select-Object -First 1
+                    if ($inner) { $c = $inner }
+                }
                 [WinDrv]::SetText($c.H, $v); "type ${n}: '$([WinDrv]::Text($c.H))'"
             }
             'select' {
@@ -263,6 +337,10 @@ foreach ($a in $Do) {
                 $w = Forms | Where-Object { [WinDrv]::Text($_) -like "*$arg*" } | Select-Object -First 1
                 if (-not $w) { throw "no form titled '$arg' (open: $((Forms | ForEach-Object { [WinDrv]::Text($_) }) -join ', '))" }
                 $script:form = $w; "form: '$([WinDrv]::Text($w))'"
+            }
+            'row' {
+                $n, $v = $arg.Split('=', 2); $c = Find-Ctl $n
+                if ([WinDrv]::SelectRow($c.H, [int]$v)) { "row ${n}: selected row $v" } else { "row ${n}: row $v not found" }
             }
             'wait' { Start-Sleep -Seconds ([double]$arg) }
             'close' { [WinDrv]::Close($form); 'closed' }

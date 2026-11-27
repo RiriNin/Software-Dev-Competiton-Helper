@@ -51,6 +51,43 @@ Write code the way the user writes it - short, direct, no extra layers.
 - Eager load navigation for grids: `Nin.db.Participants.Include("Country1").ToList()`.
 - Ranking with ties: walk the sorted list, keep last score + rank (`if (r.Score < ss) { sr = rank; ss = r.Score; }`).
 
+## Known WinForms traps (learned building PH Additional)
+
+- `Binding` FormatString (`"Vendor: {0}"`) is ignored for **string** values -> use `label.DataBindings[0].Format += (s, e) => e.Value = "Vendor: " + e.Value;`
+- Sorting by header click does nothing on a grid bound to `List<T>` -> handle `ColumnHeaderMouseClick` (see `Nin.Sortable` below).
+- Labels on a UserControl swallow clicks -> wire `MouseDown` of the card AND each label to the same handler.
+- Do not name a method `Select(...)` on a Form/UserControl (hides `Control.Select`) -> `SelectVendor(...)`.
+- `form.DrawToBitmap` includes the title bar -> draw `Width x Height`, crop the client rect via `PointToScreen(Point.Empty)`.
+- A form taller than the screen gets shrunk -> report forms <= ~900 px tall.
+- PDF without libraries: `PrintDocument` + `PrinterName = "Microsoft Print to PDF"`, `PrintToFile = true`,
+  `PrintFileName = path`, `PrintController = new StandardPrintController()` (no dialogs).
+- Months on charts: group by `new DateTime(y, m, 1)`, order by it, label with `ToString("MMM yyyy")`.
+- Computed columns for cards/stats: `[NotMapped]` properties in a separate `partial class` file (never edit generated model files).
+- CSV import: `Clean()` + `InvariantCulture` + Dictionary(csvId -> entity). See `Nin.Import` in the PH example:
+  `C:\Users\geosa\Documents\ITSSB_Activities\Claude\PHVMngt`.
+
+```csharp
+public static void Sortable(DataGridView g)   // in Nin.cs
+{
+    string last = null; var asc = true;
+    g.ColumnHeaderMouseClick += (s, e) =>
+    {
+        var col = g.Columns[e.ColumnIndex];
+        var bs = g.DataSource as BindingSource;
+        var list = (bs != null ? bs.DataSource : g.DataSource) as IList;
+        if (list == null || list.Count == 0 || string.IsNullOrEmpty(col.DataPropertyName)) return;
+        var type = list[0].GetType(); var prop = type.GetProperty(col.DataPropertyName); if (prop == null) return;
+        asc = last == col.DataPropertyName ? !asc : true; last = col.DataPropertyName;
+        var items = asc ? list.Cast<object>().OrderBy(x => prop.GetValue(x)) : list.Cast<object>().OrderByDescending(x => prop.GetValue(x));
+        var typed = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(type));
+        foreach (var x in items.ToList()) typed.Add(x);
+        if (bs != null) bs.DataSource = typed; else g.DataSource = typed;
+        foreach (DataGridViewColumn c in g.Columns) c.HeaderCell.SortGlyphDirection = SortOrder.None;
+        col.HeaderCell.SortGlyphDirection = asc ? SortOrder.Ascending : SortOrder.Descending;
+    };
+}
+```
+
 ## Nin.cs patterns
 
 ```csharp

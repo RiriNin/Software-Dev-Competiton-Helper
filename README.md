@@ -43,6 +43,7 @@ tick **Reload modified files unless there are unsaved changes**.
 | `Build-Project.ps1` | MSBuild / dotnet / gradlew `--offline`, prints only errors |
 | `Open-InIde.ps1` | Open a solution/file in Visual Studio or Android Studio |
 | `Check-OfflineCache.ps1` | Which NuGet/Gradle versions are usable offline |
+| `Inspect-Csv.ps1` | Finds CSV sabotage (zero-width/invisible chars, BOM, bad dates/numbers, case variants, duplicates, broken references) and gives the C# fix |
 | `Test-WinApp.ps1` | Drive a running WinForms app by control Name (click, type, select, read grids, MessageBoxes) - no mouse, works minimized |
 | `Snap-Window.ps1` | PNG of one app window (not the whole screen), even behind other windows |
 | `Test-Android.ps1` | Drive an Android app over adb on a windowless emulator: tap, type, read screen as text, logcat |

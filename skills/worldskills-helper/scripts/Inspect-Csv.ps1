@@ -65,12 +65,12 @@ foreach ($f in $files) {
 
     # ---- file-level
     if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
-        Add-Trap $name '(file)' 'UTF-8 BOM at file start' 1 @('first header gets an invisible <U+FEFF> prefix') 'TextFieldParser keeps it on the first header name: compare headers with .Trim(''\uFEFF'') or skip the header row by index, not by name.'
+        Add-Trap $name '(file)' 'UTF-8 BOM at file start' 1 @('first header gets an invisible <U+FEFF> prefix') 'SSMS Import Flat File handles it; if a column name shows a strange first character, rename it in Modify Columns.'
     }
     $crlf = ([regex]::Matches($raw, "`r`n")).Count; $lf = ([regex]::Matches($raw, "(?<!`r)`n")).Count
-    if ($crlf -and $lf) { Add-Trap $name '(file)' 'Mixed line endings (CRLF + LF)' ($crlf + $lf) @("$crlf CRLF, $lf LF") 'Harmless for TextFieldParser; dangerous with File.ReadAllLines + Split(''\n'') (leaves \r on the last field) - use TextFieldParser.' }
-    if ($raw -match '[\u00C3\u00C2][\u0080-\u00BF]') { Add-Trap $name '(file)' 'Mojibake (UTF-8 read as ANSI, e.g. A-tilde + symbol instead of an n-tilde)' 1 @(([regex]::Match($raw, '.{0,10}[\u00C3\u00C2][\u0080-\u00BF].{0,10}').Value)) 'Open with new TextFieldParser(path, Encoding.UTF8). If the file itself is double-encoded, fix with Encoding.UTF8.GetString(Encoding.GetEncoding(1252).GetBytes(s)).' }
-    if ($raw -match ';' -and $raw -notmatch ',') { Add-Trap $name '(file)' 'Semicolon delimiter' 1 @('no commas found') 'parser.SetDelimiters(";")' }
+    if ($crlf -and $lf) { Add-Trap $name '(file)' 'Mixed line endings (CRLF + LF)' ($crlf + $lf) @("$crlf CRLF, $lf LF") 'Usually harmless; in the Import Data wizard set Row delimiter to {LF} if all rows arrive as one.' }
+    if ($raw -match '[\u00C3\u00C2][\u0080-\u00BF]') { Add-Trap $name '(file)' 'Mojibake (UTF-8 read as ANSI, e.g. A-tilde + symbol instead of an n-tilde)' 1 @(([regex]::Match($raw, '.{0,10}[\u00C3\u00C2][\u0080-\u00BF].{0,10}').Value)) 'Import Data wizard: set the source Code page to 65001 (UTF-8).' }
+    if ($raw -match ';' -and $raw -notmatch ',') { Add-Trap $name '(file)' 'Semicolon delimiter' 1 @('no commas found') 'Import Data wizard: Column delimiter = Semicolon.' }
 
     $p = New-Object Microsoft.VisualBasic.FileIO.TextFieldParser($f.FullName, [Text.Encoding]::UTF8)
     $p.SetDelimiters(','); $p.HasFieldsEnclosedInQuotes = $true; $p.TrimWhiteSpace = $false
@@ -90,14 +90,14 @@ foreach ($f in $files) {
     $tables[$name] = @{ Headers = $hdrClean; Rows = $rows }
 
     $hdrBad = @(for ($i = 0; $i -lt $headers.Count; $i++) { if ($headers[$i] -ne $hdrClean[$i]) { Show $headers[$i] } })
-    if ($hdrBad) { Add-Trap $name '(header)' 'Dirty header names' $hdrBad.Count $hdrBad 'Map columns by index, or Strip() header names before matching.' }
-    if ($blank) { Add-Trap $name '(file)' 'Blank / empty rows' $blank @("$blank rows with no values") 'if (f.All(x => string.IsNullOrWhiteSpace(Clean(x)))) continue;' }
-    if ($badCols) { Add-Trap $name '(file)' "Rows with wrong column count (expected $($headers.Count))" $badCols.Count $badCols 'if (f.Length != headerCount) { skipped++; continue; }  (or check for an unquoted comma inside a text value)' }
-    if ($malformed) { Add-Trap $name '(file)' 'Malformed quotes (parser error)' $malformed.Count $malformed 'Wrap parser.ReadFields() in try/catch MalformedLineException, count and skip the line.' }
+    if ($hdrBad) { Add-Trap $name '(header)' 'Dirty header names' $hdrBad.Count $hdrBad 'Rename the column in the Modify Columns step.' }
+    if ($blank) { Add-Trap $name '(file)' 'Blank / empty rows' $blank @("$blank rows with no values") 'SQL: WHERE <key column> IS NOT NULL in the INSERT ... SELECT.' }
+    if ($badCols) { Add-Trap $name '(file)' "Rows with wrong column count (expected $($headers.Count))" $badCols.Count $badCols 'Import Flat File errors on it: fix that line in Notepad (often an unquoted comma), then re-import.' }
+    if ($malformed) { Add-Trap $name '(file)' 'Malformed quotes (parser error)' $malformed.Count $malformed 'Fix the quote in Notepad before importing.' }
 
     # ---- whole-row duplicates
     $dupRows = @($rows | ForEach-Object { ($_ | ForEach-Object { Strip $_ }) -join [string][char]1 } | Group-Object | Where-Object Count -gt 1)
-    if ($dupRows) { Add-Trap $name '(row)' 'Exact duplicate rows' (($dupRows | Measure-Object Count -Sum).Sum - $dupRows.Count) ($dupRows | ForEach-Object { ($_.Name -replace [string][char]1, ',') }) 'Keep a HashSet<string> of the cleaned line; skip if !seen.Add(key).' }
+    if ($dupRows) { Add-Trap $name '(row)' 'Exact duplicate rows' (($dupRows | Measure-Object Count -Sum).Sum - $dupRows.Count) ($dupRows | ForEach-Object { ($_.Name -replace [string][char]1, ',') }) 'SQL: SELECT DISTINCT ... (only if the TP says duplicates are errors).' }
 
     # ---- per column
     for ($ci = 0; $ci -lt $headers.Count; $ci++) {
@@ -108,24 +108,24 @@ foreach ($f in $files) {
         $hid = @($present | Where-Object { $s = $_; ($s.ToCharArray() | Where-Object { $invisible.ContainsKey([int]$_) -or [int]$_ -lt 32 }).Count -gt 0 })
         if ($hid) {
             $kinds = $hid | ForEach-Object { $_.ToCharArray() } | Where-Object { $invisible.ContainsKey([int]$_) -or [int]$_ -lt 32 } | ForEach-Object { '{0:X4} {1}' -f [int]$_, $(if ($invisible.ContainsKey([int]$_)) { $invisible[[int]$_] } else { 'CONTROL CHAR' }) } | Select-Object -Unique
-            Add-Trap $name $col "Invisible characters: $($kinds -join '; ')" $hid.Count ($hid | ForEach-Object { Show $_ }) 'Run every field through Clean() (removes zero-width/control chars, NBSP->space, Trim) BEFORE TryParse.'
+            Add-Trap $name $col "Invisible characters: $($kinds -join '; ')" $hid.Count ($hid | ForEach-Object { Show $_ }) 'SQL: REPLACE(col, NCHAR(8203), '''') removes 200B, REPLACE(col, NCHAR(160), '' '') fixes 00A0, NCHAR(65279) = FEFF; then TRIM() before TRY_CAST.'
         }
         $sp = @($present | Where-Object { $_ -ne $_.Trim() -and $_.Trim() -ne '' })
-        if ($sp) { Add-Trap $name $col 'Leading/trailing spaces' $sp.Count ($sp | ForEach-Object { "'$_'" }) '.Trim() every field (Clean() does it). Matters for lookups like Username == "admin ".' }
+        if ($sp) { Add-Trap $name $col 'Leading/trailing spaces' $sp.Count ($sp | ForEach-Object { "'$_'" }) 'SQL: TRIM(col) in the INSERT ... SELECT. Matters for logins: ''admin '' <> ''admin''.' }
 
         $clean = @($present | ForEach-Object { Strip $_ })
         $empty = @($clean | Where-Object { $_ -eq '' -or $_ -match '^(null|NULL|N/A|n/a|-|NaN)$' })
-        if ($empty.Count) { Add-Trap $name $col 'Empty / null-like values' $empty.Count ($empty | ForEach-Object { "'$_'" } | Select-Object -Unique) 'Decide per column: required -> skip row (count it); optional -> store null.' }
+        if ($empty.Count) { Add-Trap $name $col 'Empty / null-like values' $empty.Count ($empty | ForEach-Object { "'$_'" } | Select-Object -Unique) 'Required: WHERE NULLIF(TRIM(col), '''') IS NOT NULL. Optional: NULLIF(TRIM(col), ''N/A'').' }
         $nonEmpty = @($clean | Where-Object { $_ -ne '' -and $_ -notmatch '^(null|NULL|N/A|n/a|-|NaN)$' })
         if (-not $nonEmpty) { continue }
 
         if ($col -match 'mail') {
             $bad = @($nonEmpty | Where-Object { $_ -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$' })
-            if ($bad) { Add-Trap $name $col 'Invalid emails' $bad.Count $bad 'Regex.IsMatch(v, @"^[^@\s]+@[^@\s]+\.[^@\s]+$") or new MailAddress(v) in try/catch.' }
+            if ($bad) { Add-Trap $name $col 'Invalid emails' $bad.Count $bad 'SQL: find them with col NOT LIKE ''%_@_%._%''; ask whether to skip or keep.' }
         }
         if ($col -match 'phone|mobile|contact.*no') {
             $bad = @($nonEmpty | Where-Object { ($_ -replace '[\s\-]', '') -notmatch '^(02\d{8}|09\d{9})$' })
-            if ($bad) { Add-Trap $name $col 'Phones not matching 02XXXXXXXX / 09XXXXXXXXX' $bad.Count $bad 'Remove spaces/dashes first; +639... -> 09...; then Regex @"^(02\d{8}|09\d{9})$". Check what the TP wants for bad ones.' }
+            if ($bad) { Add-Trap $name $col 'Phones not matching 02XXXXXXXX / 09XXXXXXXXX' $bad.Count $bad 'SQL: REPLACE(REPLACE(col, ''-'', ''''), '' '', ''''); find bad ones with LEN(col) / col NOT LIKE ''0[29]%''.' }
         }
         if ($col -match 'phone|mobile') { continue }
         # type inference by majority
@@ -136,30 +136,30 @@ foreach ($f in $files) {
         $n = $nonEmpty.Count
         if ($dfmt.Count -ge $n * 0.6) {
             $byFmt = @($dfmt | Group-Object | Sort-Object Count -Descending)
-            if ($byFmt.Count -gt 1) { Add-Trap $name $col "Mixed date formats" ($n - $byFmt[0].Count) ($byFmt | ForEach-Object { "$($_.Name) x$($_.Count)" }) 'DateTime.TryParseExact(v, new[]{"yyyy-MM-dd","dd/MM/yyyy",...}, CultureInfo.InvariantCulture, DateTimeStyles.None, out d)' }
+            if ($byFmt.Count -gt 1) { Add-Trap $name $col "Mixed date formats" ($n - $byFmt[0].Count) ($byFmt | ForEach-Object { "$($_.Name) x$($_.Count)" }) 'SQL: COALESCE(TRY_CONVERT(date, col, 23), TRY_CONVERT(date, col, 103), TRY_CONVERT(date, col, 101))  (23 = yyyy-mm-dd, 103 = dd/mm/yyyy, 101 = mm/dd/yyyy)' }
             $bad = @($nonEmpty | Where-Object { -not (Date-Format $_) })
-            if ($bad) { Add-Trap $name $col 'Values that are not valid dates' $bad.Count $bad 'TryParseExact fails -> skip row and count it (e.g. 2025-02-30, 13/13/2025).' }
+            if ($bad) { Add-Trap $name $col 'Values that are not valid dates' $bad.Count $bad 'SQL: TRY_CONVERT gives NULL -> WHERE ... IS NOT NULL skips them (e.g. 2025-02-30).' }
             $future = @($nonEmpty | Where-Object { $fm = Date-Format $_; $fm -and [datetime]::ParseExact($_, $fm, $inv) -gt (Get-Date) })
             if ($future) { Add-Trap $name $col 'Dates in the future' $future.Count $future 'Check the TP: future order dates may be invalid data.' }
         } elseif (($decs.Count + $money.Count) -ge $n * 0.6) {
-            if ($money) { Add-Trap $name $col 'Currency symbols / thousand separators' $money.Count $money 'v = Regex.Replace(v, @"[^\d\.\-]", ""); then decimal.TryParse(v, NumberStyles.Number, CultureInfo.InvariantCulture, out d)' }
+            if ($money) { Add-Trap $name $col 'Currency symbols / thousand separators' $money.Count $money 'SQL: TRY_CAST(REPLACE(REPLACE(col, ''P'', ''''), '','', '''') AS decimal(10,2))' }
             $bad = @($nonEmpty | Where-Object { $d = 0.0; -not [decimal]::TryParse(($_ -replace '[^\d\.\-]', ''), [Globalization.NumberStyles]::Number, $inv, [ref]$d) })
-            if ($bad) { Add-Trap $name $col 'Values that are not numbers' $bad.Count $bad 'TryParse fails -> skip row and count it.' }
+            if ($bad) { Add-Trap $name $col 'Values that are not numbers' $bad.Count $bad 'SQL: WHERE TRY_CAST(col AS decimal(10,2)) IS NOT NULL.' }
             $neg = @($nonEmpty | Where-Object { $d = 0.0; [decimal]::TryParse(($_ -replace '[^\d\.\-]', ''), [Globalization.NumberStyles]::Number, $inv, [ref]$d) -and $d -le 0 })
-            if ($neg -and $col -notmatch 'ID$') { Add-Trap $name $col 'Zero or negative numbers' $neg.Count $neg 'Quantity/Price must be > 0 -> skip row (or ask: is 0 allowed?).' }
+            if ($neg -and $col -notmatch 'ID$') { Add-Trap $name $col 'Zero or negative numbers' $neg.Count $neg 'SQL: WHERE TRY_CAST(col AS decimal(10,2)) > 0 (ask if 0 is allowed).' }
 
         } else {
             # text column: categories / emails / phones
             $distinct = @($nonEmpty | Select-Object -Unique)
             if ($distinct.Count -le 15 -and $n -ge 10 -and $distinct.Count -le $n * 0.5) {
                 $groups = $nonEmpty | Group-Object { ($_ -replace '[^A-Za-z0-9]', '').ToLower() } | Where-Object { @($_.Group | Select-Object -Unique).Count -gt 1 }
-                foreach ($g in $groups) { Add-Trap $name $col 'Category spelling/case variants' ($g.Count) (@($g.Group | Group-Object -CaseSensitive | ForEach-Object { "'$($_.Name)' x$($_.Count)" })) 'Normalize: map variants to the allowed values (e.g. Status must be Pending/Completed/Canceled - check the SQL CHECK constraint).' }
+                foreach ($g in $groups) { Add-Trap $name $col 'Category spelling/case variants' ($g.Count) (@($g.Group | Group-Object -CaseSensitive | ForEach-Object { "'$($_.Name)' x$($_.Count)" })) 'SQL: CASE LOWER(TRIM(col)) WHEN ''completed'' THEN ''Completed'' ... END - must match the CHECK constraint exactly.' }
                 $vals2 = ($nonEmpty | Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '
-                Add-Trap $name $col 'Category values (check against TP / SQL CHECK)' $distinct.Count @($vals2) 'Compare with allowed values; anything else is a trap.'
+                Add-Trap $name $col 'Category values (check against TP / SQL CHECK)' $distinct.Count @($vals2) 'Compare with the TP / CHECK constraint; anything else is a trap.'
             }
             if ($col -notmatch 'desc|note|comment|address') {
                 $dupT = @($nonEmpty | Group-Object { $_.ToLower() } | Where-Object Count -gt 1)
-                if ($dupT -and $col -match 'name|user|email|code') { Add-Trap $name $col 'Duplicate values (unique column?)' $dupT.Count ($dupT | ForEach-Object { "'$($_.Group[0])' x$($_.Count)" }) 'If the SQL has UNIQUE on this column, the 2nd insert fails - skip duplicates.' }
+                if ($dupT -and $col -match 'name|user|email|code') { Add-Trap $name $col 'Duplicate values (unique column?)' $dupT.Count ($dupT | ForEach-Object { "'$($_.Group[0])' x$($_.Count)" }) 'Only a problem if the column is UNIQUE: keep one with ROW_NUMBER().' }
             }
         }
     }
@@ -173,10 +173,10 @@ foreach ($a in $tables.Keys) {
     $ownKey = -not ($tables.Keys | Where-Object { $_ -ne $a -and $tables[$_].Headers[0] -eq $ha[0] -and (Is-Unique $_) })
     if ($ownKey -and $ha[0] -match 'ID$') {
         $dup = @($tables[$a].Rows | ForEach-Object { Strip $_[0] } | Group-Object | Where-Object Count -gt 1)
-        if ($dup) { Add-Trap $a $ha[0] 'Duplicate IDs' $dup.Count ($dup | ForEach-Object { "$($_.Name) x$($_.Count)" }) 'Keep the first occurrence - HashSet<int> of seen IDs; never let the DB throw on the 2nd insert.' }
+        if ($dup) { Add-Trap $a $ha[0] 'Duplicate IDs' $dup.Count ($dup | ForEach-Object { "$($_.Name) x$($_.Count)" }) 'SQL: keep one per id: ROW_NUMBER() OVER (PARTITION BY id ORDER BY id) = 1.' }
     }
     if (-not ($ha | Where-Object { $_ -match 'ID$' } | Select-Object -First 1) -or ($ownKey -eq $false -and $ha[0] -match 'ID$')) {
-        if (-not $ownKey) { Add-Trap $a '(file)' "No own ID column ($($ha[0]) is a reference)" 1 @('rows get a new IDENTITY id in the DB') 'Do not insert an ID; let SQL IDENTITY create it. Duplicate rows here may be real repeat orders - check the TP before removing.' }
+        if (-not $ownKey) { Add-Trap $a '(file)' "No own ID column ($($ha[0]) is a reference)" 1 @('rows get a new IDENTITY id in the DB') 'Insert without an id (IDENTITY creates it). Duplicate rows may be real repeat orders - check the TP.' }
     }
     for ($ci = 0; $ci -lt $ha.Count; $ci++) {
         if ($ha[$ci] -notmatch 'ID$') { continue }
@@ -185,7 +185,7 @@ foreach ($a in $tables.Keys) {
         if (-not $target) { continue }
         $ids = @{}; foreach ($r in $tables[$target].Rows) { $ids[(Strip $r[0])] = 1 }
         $missing = @($tables[$a].Rows | ForEach-Object { if ($ci -lt $_.Count) { Strip $_[$ci] } } | Where-Object { $_ -and -not $ids.ContainsKey($_) })
-        if ($missing) { Add-Trap $a $ha[$ci] "References missing in $target" $missing.Count ($missing | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) "Import $target first; skip rows whose $($ha[$ci]) is not in it (FK would fail)." }
+        if ($missing) { Add-Trap $a $ha[$ci] "References missing in $target" $missing.Count ($missing | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) "Import $target first. SQL: WHERE EXISTS (SELECT 1 FROM <target> t WHERE t.<id> = s.$($ha[$ci])) - the FK would fail otherwise." }
         else { [void]$traps.Add([pscustomobject]@{ File = $a; Col = $ha[$ci]; Kind = "OK: all values exist in $target"; Count = 0; Ex = @(); Fix = '' }) }
     }
 }
@@ -206,22 +206,20 @@ foreach ($g in $traps | Group-Object File) {
     }
 }
 ""
-"## C# cleaning helper (put in Nin.cs) - use on EVERY field before parsing"
+"## SSMS import + SQL cleaning (manual, competition way)"
 @'
-```csharp
-public static string Clean(string s)
-{
-    if (s == null) return "";
-    var sb = new StringBuilder();
-    foreach (var ch in s)
-    {
-        if (ch == '\u00A0' || ch == '\u202F' || ch == '\u2007' || ch == '\u3000') { sb.Append(' '); continue; }   // odd spaces -> space
-        if (char.IsControl(ch) || char.GetUnicodeCategory(ch) == UnicodeCategory.Format) continue;              // zero-width, BOM, LTR marks, soft hyphen
-        sb.Append(ch);
-    }
-    return sb.ToString().Trim();
-}
-// read: var p = new TextFieldParser(path, Encoding.UTF8) { HasFieldsEnclosedInQuotes = true }; p.SetDelimiters(",");
-// then: var f = p.ReadFields().Select(Clean).ToArray();  and use TryParse / TryParseExact with CultureInfo.InvariantCulture
-```
+1. SSMS: right-click DB -> Tasks -> Import Flat File -> pick CSV -> table name stg_<file>
+   -> Modify Columns: set EVERY column to nvarchar(MAX) + Allow Nulls (dirty rows still load) -> Finish.
+   (Practice shortcut: Import-Staging.ps1 does exactly this.)
+2. Clean + copy into the real table, keeping the CSV ids so the foreign keys still match:
+   SET IDENTITY_INSERT Products ON;
+   INSERT INTO Products (ProductID, VendorID, ProductName, Price, Description)
+   SELECT TRIM(ProductID), TRIM(VendorID), TRIM(ProductName),
+          TRY_CAST(TRIM(REPLACE(Price, NCHAR(8203), '')) AS decimal(10,2)), NULLIF(TRIM(Description), '')
+   FROM stg_products_data
+   WHERE TRY_CAST(TRIM(REPLACE(Price, NCHAR(8203), '')) AS decimal(10,2)) > 0;
+   SET IDENTITY_INSERT Products OFF;
+3. Check counts (SELECT COUNT(*) ...), then DROP TABLE stg_products_data;
+Spot hidden characters yourself:
+   SELECT Price, LEN(Price), UNICODE(SUBSTRING(Price, 3, 1)) FROM stg_products_data   -- 8203 = zero-width space
 '@

@@ -27,6 +27,15 @@ Scripts live in `scripts/` next to this file (call them with `powershell -Execut
   Android = Compose BOM, material3, `material-icons-extended`, `navigation-compose`.
   No Retrofit/OkHttp/Gson/Coil/Dapper/AutoMapper. HTTP on Android = `URL(...).readText()` + `org.json`.
   Run `scripts/Check-OfflineCache.ps1` when unsure a version is cached.
+- **Speed-programming code.** The goal is finishing inside the time limit. Write the shortest code that
+  works, the way a competitor types it: designer + BindingSource, EF built-ins, inline LINQ. No helper
+  classes, generic utilities, defensive checks or abstractions the TP does not ask for. Use built-ins
+  first, e.g. grid header sorting = bind `new ObservableCollection<T>(list).ToBindingList()` (EF6), never a
+  custom sort helper. If a feature needs more than ~15 lines, look for the built-in way first.
+- **CSV data is imported in SSMS, never by app code.** That is how the competitor does it. Stage with
+  `Import-Staging.ps1` (= SSMS Import Flat File, all nvarchar(MAX)), then write `clean_import.sql`
+  (`INSERT ... SELECT` with `TRIM`, `REPLACE(x, NCHAR(8203), '')`, `TRY_CAST`, `SET IDENTITY_INSERT ON`
+  to keep CSV ids). The app only reads the clean tables.
 - **Functionality over polish.** Build order: DB/model -> data loads -> core features -> validation
   and messages -> layout matching the TP screenshots -> extras. Never spend time on styling
   before every required feature works.
@@ -61,9 +70,16 @@ zero-width spaces inside numbers, BOMs, NBSP, bad dates, case variants, duplicat
 ```powershell
 powershell -ExecutionPolicy Bypass -File "$S/scripts/Inspect-Csv.ps1" -Path "<resources folder>"
 ```
-Put every trap in `ANALYSIS.md` with its handling, and in `TRICKS.md` explain how to spot it by hand.
-Import code must: `Clean()` every field, parse with `InvariantCulture`, skip+count bad rows, and map CSV ids to
-new entity objects with a Dictionary (IDENTITY ids will NOT equal the CSV ids - EF can insert in any order).
+Put every trap in `ANALYSIS.md` with its SQL handling, and in `TRICKS.md` explain how to spot it by hand in SSMS
+(`LEN()`, `UNICODE(SUBSTRING(...))`). Then import (after `Import-Sql.ps1` created the schema):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$S/scripts/Import-Staging.ps1" -Path "<resources folder>" -Database "<DbName>"
+sqlcmd -S .\SQLEXPRESS -E -C -b -i "<project>\clean_import.sql"     # the script the user can also run in SSMS
+```
+`clean_import.sql`: one `INSERT ... SELECT` per table in FK order, `SET IDENTITY_INSERT <t> ON/OFF` around
+tables whose CSV has the id, cleaning expressions from Inspect-Csv, a count check, `DROP TABLE stg_...`.
+Example: `templates/examples/ph_clean_import.sql`.
 
 Write `ANALYSIS.md` in the project folder (template in `references/analyze.md`): project type,
 every requirement as a checkbox, screens, tables, endpoints, assets, business rules,

@@ -6,7 +6,7 @@
 |---|---|
 | `TP_SessionN-X.pdf` | The task. Usually **scanned images**: title, objective, deliverables table, ERD, screen mockups, business rules. |
 | `mssql.sql` / `*_MSSQL.sql` | Schema + seed data. Always use the MSSQL one (ignore `mysql.sql`). |
-| `*.csv` | Data to import (often messy: blanks, bad dates, duplicates - the cleaning IS a requirement). |
+| `*.csv` | Data to import **by hand in SSMS** (often sabotaged: invisible chars, bad dates, duplicates - the cleaning IS a requirement). Run `Inspect-Csv.ps1`. |
 | images (`.png`/`.jpg`) | Assets to show in the UI. Android: copy into `res/drawable` (lowercase, `[a-z0-9_]`, no spaces). Desktop: copy to output (`Copy if newer`) or `Resources.resx`. |
 | `*.zip` / `*Api*` / `*.exe` | A provided server/API/proxy to consume. Run it, then probe endpoints. |
 | `*documentation*.pdf` | API docs: base URL, auth (login -> token), endpoints, payload shapes. |

@@ -35,6 +35,7 @@ tick **Reload modified files unless there are unsaved changes**.
 | Script | Purpose |
 |---|---|
 | `Analyze-Resources.ps1` | Compact inventory of a resources folder |
+| `Import-Staging.ps1` | Load CSVs raw into `stg_` tables (= SSMS Import Flat File, all nvarchar) for cleaning in SQL |
 | `Import-Sql.ps1` | Import the TP MSSQL script into `.\SQLEXPRESS` |
 | `Get-DbSchema.ps1` | Compact schema: columns, PK, FK, row counts |
 | `New-Ef6Model.ps1` | Generate EF6 Code First classes + `Model1` from a DB |
@@ -43,7 +44,7 @@ tick **Reload modified files unless there are unsaved changes**.
 | `Build-Project.ps1` | MSBuild / dotnet / gradlew `--offline`, prints only errors |
 | `Open-InIde.ps1` | Open a solution/file in Visual Studio or Android Studio |
 | `Check-OfflineCache.ps1` | Which NuGet/Gradle versions are usable offline |
-| `Inspect-Csv.ps1` | Finds CSV sabotage (zero-width/invisible chars, BOM, bad dates/numbers, case variants, duplicates, broken references) and gives the C# fix |
+| `Inspect-Csv.ps1` | Finds CSV sabotage (zero-width/invisible chars, BOM, bad dates/numbers, case variants, duplicates, broken references) and gives the SQL fix |
 | `Test-WinApp.ps1` | Drive a running WinForms app by control Name (click, type, select, read grids, MessageBoxes) - no mouse, works minimized |
 | `Snap-Window.ps1` | PNG of one app window (not the whole screen), even behind other windows |
 | `Test-Android.ps1` | Drive an Android app over adb on a windowless emulator: tap, type, read screen as text, logcat |

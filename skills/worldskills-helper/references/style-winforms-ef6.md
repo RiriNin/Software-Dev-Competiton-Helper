@@ -21,6 +21,8 @@ Write code the way the user writes it - short, direct, no extra layers.
 
 ## Rules
 
+- **Speed code**: shortest working code, designer + BindingSource + inline LINQ; no helpers/abstractions the TP does not need.
+
 - **One shared context:** `Nin.db` (static `Model1`). Use it everywhere: `Nin.db.Participants.ToList()`,
   `Nin.db.SaveChanges()`. No repositories, no DI, no async unless calling an API.
 - Connection string in App.config named `Model1`:
@@ -35,8 +37,7 @@ Write code the way the user writes it - short, direct, no extra layers.
 - Validation first, then early `return`:
   `if (string.IsNullOrWhiteSpace(textBox1.Text)) { MessageBox.Show("Please insert a data first"); return; }`
 - Wrap imports / risky operations in `try { ... } catch (Exception ex) { MessageBox.Show("..." + ex.Message); }`.
-- CSV import: `Microsoft.VisualBasic.FileIO.TextFieldParser` with `SetDelimiters(",")`,
-  `HasFieldsEnclosedInQuotes = true` (reference `Microsoft.VisualBasic`). Parse with `TryParse`, skip bad rows,
+- CSV data is imported in SSMS (Import Flat File + clean_import.sql), not by the app.
   report counts in a MessageBox.
 - Clear-and-reopen trick for resetting a form:
   ```csharp
@@ -54,7 +55,7 @@ Write code the way the user writes it - short, direct, no extra layers.
 ## Known WinForms traps (learned building PH Additional)
 
 - `Binding` FormatString (`"Vendor: {0}"`) is ignored for **string** values -> use `label.DataBindings[0].Format += (s, e) => e.Value = "Vendor: " + e.Value;`
-- Sorting by header click does nothing on a grid bound to `List<T>` -> handle `ColumnHeaderMouseClick` (see `Nin.Sortable` below).
+- Header-click sorting: a grid bound to `List<T>` does not sort -> bind `new ObservableCollection<T>(list).ToBindingList()` (usings `System.Collections.ObjectModel`, `System.Data.Entity`).
 - Labels on a UserControl swallow clicks -> wire `MouseDown` of the card AND each label to the same handler.
 - Do not name a method `Select(...)` on a Form/UserControl (hides `Control.Select`) -> `SelectVendor(...)`.
 - `form.DrawToBitmap` includes the title bar -> draw `Width x Height`, crop the client rect via `PointToScreen(Point.Empty)`.
@@ -63,30 +64,7 @@ Write code the way the user writes it - short, direct, no extra layers.
   `PrintFileName = path`, `PrintController = new StandardPrintController()` (no dialogs).
 - Months on charts: group by `new DateTime(y, m, 1)`, order by it, label with `ToString("MMM yyyy")`.
 - Computed columns for cards/stats: `[NotMapped]` properties in a separate `partial class` file (never edit generated model files).
-- CSV import: `Clean()` + `InvariantCulture` + Dictionary(csvId -> entity). See `Nin.Import` in the PH example:
-  `C:\Users\geosa\Documents\ITSSB_Activities\Claude\PHVMngt`.
 
-```csharp
-public static void Sortable(DataGridView g)   // in Nin.cs
-{
-    string last = null; var asc = true;
-    g.ColumnHeaderMouseClick += (s, e) =>
-    {
-        var col = g.Columns[e.ColumnIndex];
-        var bs = g.DataSource as BindingSource;
-        var list = (bs != null ? bs.DataSource : g.DataSource) as IList;
-        if (list == null || list.Count == 0 || string.IsNullOrEmpty(col.DataPropertyName)) return;
-        var type = list[0].GetType(); var prop = type.GetProperty(col.DataPropertyName); if (prop == null) return;
-        asc = last == col.DataPropertyName ? !asc : true; last = col.DataPropertyName;
-        var items = asc ? list.Cast<object>().OrderBy(x => prop.GetValue(x)) : list.Cast<object>().OrderByDescending(x => prop.GetValue(x));
-        var typed = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(type));
-        foreach (var x in items.ToList()) typed.Add(x);
-        if (bs != null) bs.DataSource = typed; else g.DataSource = typed;
-        foreach (DataGridViewColumn c in g.Columns) c.HeaderCell.SortGlyphDirection = SortOrder.None;
-        col.HeaderCell.SortGlyphDirection = asc ? SortOrder.Ascending : SortOrder.Descending;
-    };
-}
-```
 
 ## Nin.cs patterns
 

@@ -12,6 +12,7 @@ param(
     [int]$MaxErrors = 25
 )
 $ErrorActionPreference = 'Continue'
+if (-not (Test-Path $Path)) { "BUILD FAILED - path not found: $Path"; exit 1 }
 $p = (Resolve-Path $Path).Path
 
 function Show($lines, $errPattern) {

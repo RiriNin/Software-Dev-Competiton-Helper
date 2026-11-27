@@ -112,3 +112,9 @@ drag-drop) and clicking them is fragile and screenshot-hungry. So: never drive t
 coding or building - write files (IDE auto-reloads) and build with `Build-Project.ps1`. Use
 computer-use only for (a) at most one screenshot to confirm the IDE opened, (b) testing the RUNNING
 app (WinForms exe / emulator are full tier: click + type). Never work around the IDE tier limits.
+
+Tested on this PC (2026-11-27): driving the VS designer by clicks failed. `open_application "Visual
+Studio"` launches a NEW instance instead of focusing the open one, clicks land during splash/layout
+shifts, the same solution open twice makes Solution Explorer unresponsive, and focus often sits on
+the desktop shell. ~12 screenshots never reached the designer. Do not use `open_application` for VS
+or Android Studio - open things with `Open-InIde.ps1` only.
